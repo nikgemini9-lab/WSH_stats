@@ -1,460 +1,364 @@
 """
-When Shift Happens — Stats Fetcher
-===================================
-Fetches YouTube Shorts, Instagram Reels/posts, and TikTok data
-and writes results to data/stats.json.
+When Shift Happens — Google Sheets Data Fetcher
+================================================
+Reads stats directly from your Google Sheets spreadsheet and writes data/stats.json.
 
-Setup
------
-1. Copy .env.example → .env and fill in your API credentials.
-2. Install dependencies:  pip install -r requirements.txt
-3. Run:                   python fetch_stats.py
+Required environment variables:
+  GOOGLE_SHEET_ID   — Spreadsheet ID from the URL:
+                      https://docs.google.com/spreadsheets/d/<ID>/edit
+  GOOGLE_API_KEY    — Google API key with Google Sheets API enabled
+                      (enable it at: console.cloud.google.com → APIs → Google Sheets API)
 
-Supported flags
----------------
-  --months 2026-01 2026-02      Only fetch specific months (default: current + previous)
-  --platform youtube            Only fetch one platform
-  --dry-run                     Print what would be fetched without writing
+Optional:
+  DEFAULT_YEAR      — Override the year for all tabs (e.g. "2025").
+                      By default the year is auto-detected from the tab name or inferred.
 
-API notes
----------
-  YouTube  : Requires a Google API key with YouTube Data API v3 enabled.
-             https://console.cloud.google.com/apis/library/youtube.googleapis.com
+Tab naming (case-insensitive, any order):
+  "November Instagram"              → instagram, 2025-11
+  "October Instagram Clips Views"   → instagram, 2025-10
+  "October TikTok Clips Views"      → tiktok,    2025-10
+  "November X Clips Views"          → twitter,   2025-11
+  "January YouTube Shorts"          → youtube_shorts, 2025-01
 
-  Instagram: Requires a long-lived Instagram Graph API access token
-             (business or creator account linked to a Facebook page).
-             https://developers.facebook.com/docs/instagram-api/getting-started
-
-  TikTok   : TikTok's official Research/Display API requires an approved developer app.
-             If you don't have API access, run with --platform youtube --platform instagram
-             and enter TikTok data manually in data/stats.json.
+Expected sheet layout per tab:
+  Row 1-2 : Title / merged cells  (skipped automatically)
+  Row 3   : Headers  →  Reel Number | Date | Views | Comments | Likes | Links
+  Row 4+  : Data rows
 """
 
-import argparse
 import json
+import logging
 import os
+import re
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime
 from pathlib import Path
 
-try:
-    import requests
-    from dotenv import load_dotenv
-except ImportError:
-    print("Missing dependencies. Run: pip install -r requirements.txt")
-    sys.exit(1)
+import requests
+from dotenv import load_dotenv
 
 load_dotenv()
 
-# ── Config ──────────────────────────────────────────────────────────────────
-YOUTUBE_API_KEY      = os.getenv("YOUTUBE_API_KEY", "")
-YOUTUBE_CHANNEL_ID   = os.getenv("YOUTUBE_CHANNEL_ID", "")   # UC... format
-INSTAGRAM_ACCESS_TOKEN = os.getenv("INSTAGRAM_ACCESS_TOKEN", "")
-INSTAGRAM_USER_ID    = os.getenv("INSTAGRAM_USER_ID", "")     # numeric ID
-TIKTOK_ACCESS_TOKEN  = os.getenv("TIKTOK_ACCESS_TOKEN", "")
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    datefmt="%Y-%m-%d %H:%M:%S",
+)
+log = logging.getLogger(__name__)
 
-DATA_FILE = Path(__file__).parent / "data" / "stats.json"
+# ── Constants ─────────────────────────────────────────────────────────────────
 
-PLATFORM_DEFAULTS = {
-    "youtube_shorts": {},
-    "instagram": {},
-    "tiktok": {},
+SHEETS_BASE = "https://sheets.googleapis.com/v4/spreadsheets"
+
+MONTH_NAMES = {
+    "january": 1, "february": 2, "march": 3, "april": 4,
+    "may": 5, "june": 6, "july": 7, "august": 8,
+    "september": 9, "october": 10, "november": 11, "december": 12,
 }
 
-# ── Helpers ──────────────────────────────────────────────────────────────────
+# Longer keywords first so they match before shorter ones
+PLATFORM_KEYWORDS = [
+    ("instagram", "instagram"),
+    ("tiktok",    "tiktok"),
+    ("youtube",   "youtube_shorts"),
+    ("shorts",    "youtube_shorts"),
+    ("x clips",   "twitter"),
+    ("twitter",   "twitter"),
+]
 
-def load_existing() -> dict:
-    if DATA_FILE.exists():
-        with open(DATA_FILE) as f:
-            return json.load(f)
-    return {
-        "lastUpdated": None,
-        "channel": {
-            "name": "When Shift Happens",
-            "youtube_handle": "@when-shift-happens",
-            "instagram_handle": "kevinfollonier_",
-            "tiktok_handle": "kevinfollonier_",
-        },
-        "platforms": PLATFORM_DEFAULTS.copy(),
-    }
+# ── Tab name parsing ──────────────────────────────────────────────────────────
 
+def parse_tab_name(tab_name: str) -> tuple:
+    """Return (platform_key, 'YYYY-MM') or (None, None) if unrecognised."""
+    lower = tab_name.lower()
 
-def save(data: dict, dry_run: bool):
-    data["lastUpdated"] = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    if dry_run:
-        print("\n[dry-run] Would write data/stats.json:")
-        print(json.dumps(data, indent=2))
+    month_num = None
+    for name, num in MONTH_NAMES.items():
+        if name in lower:
+            month_num = num
+            break
+
+    if month_num is None:
+        return None, None
+
+    platform = None
+    for kw, key in PLATFORM_KEYWORDS:
+        if kw in lower:
+            platform = key
+            break
+
+    if platform is None:
+        # Check for a bare " x " (space-padded) to catch "X Clips"
+        if re.search(r"\bx\b", lower):
+            platform = "twitter"
+
+    if platform is None:
+        return None, None
+
+    # Year: explicit env > parse from tab name > infer from month
+    env_year = os.getenv("DEFAULT_YEAR")
+    if env_year and env_year.isdigit():
+        year = int(env_year)
     else:
-        DATA_FILE.parent.mkdir(exist_ok=True)
-        with open(DATA_FILE, "w") as f:
-            json.dump(data, f, indent=2)
-        print(f"Saved → {DATA_FILE}")
+        m = re.search(r"\b(202\d)\b", tab_name)
+        year = int(m.group(1)) if m else _infer_year(month_num)
+
+    ym = f"{year}-{month_num:02d}"
+    log.info("  Tab %-35s → platform=%-15s month=%s", f"'{tab_name}'", platform, ym)
+    return platform, ym
 
 
-def month_key(dt: datetime) -> str:
-    return dt.strftime("%Y-%m")
+def _infer_year(month_num: int) -> int:
+    today = date.today()
+    # If the month hasn't happened yet this year it must be last year
+    if month_num > today.month:
+        return today.year - 1
+    return today.year
 
 
-def months_to_fetch(explicit: list[str]) -> list[str]:
-    if explicit:
-        return explicit
-    now = datetime.now(timezone.utc)
-    prev = datetime(now.year if now.month > 1 else now.year - 1,
-                    now.month - 1 if now.month > 1 else 12, 1)
-    return [month_key(prev), month_key(now)]
+# ── Date parsing ──────────────────────────────────────────────────────────────
 
+def parse_date(date_str: str, year: int) -> str | None:
+    if not date_str:
+        return None
+    s = str(date_str).strip()
 
-def empty_month():
-    return {"posts": [], "totals": {"views": 0, "likes": 0, "comments": 0}}
+    # Already ISO: 2025-11-01
+    if re.match(r"\d{4}-\d{2}-\d{2}", s):
+        return s[:10]
 
+    # MM/DD/YYYY or M/D/YYYY
+    m = re.match(r"(\d{1,2})/(\d{1,2})/(\d{4})", s)
+    if m:
+        return f"{m.group(3)}-{int(m.group(1)):02d}-{int(m.group(2)):02d}"
 
-def recalc_totals(month_data: dict):
-    posts = month_data.get("posts", [])
-    month_data["totals"] = {
-        "views":    sum(p.get("views", 0)    for p in posts),
-        "likes":    sum(p.get("likes", 0)    for p in posts),
-        "comments": sum(p.get("comments", 0) for p in posts),
-    }
+    # "November 1" or "Nov 1" (sheet stores month name)
+    for name, num in MONTH_NAMES.items():
+        for variant in (name, name[:3]):
+            if s.lower().startswith(variant):
+                day_part = s[len(variant):].strip().lstrip(",").strip()
+                try:
+                    day = int(float(day_part))
+                    return f"{year}-{num:02d}-{day:02d}"
+                except (ValueError, TypeError):
+                    pass
 
+    # Numeric day only (sheet shows just "1", "3", etc.)
+    try:
+        day = int(float(s))
+        if 1 <= day <= 31:
+            return f"{year}-99-{day:02d}"   # month unknown, best effort
+    except (ValueError, TypeError):
+        pass
 
-# ── YouTube Shorts ───────────────────────────────────────────────────────────
-
-def resolve_channel_id(api_key: str, handle: str) -> str | None:
-    """Resolve @handle to channel ID via YouTube search."""
-    url = "https://www.googleapis.com/youtube/v3/search"
-    params = {
-        "part": "snippet",
-        "q": handle,
-        "type": "channel",
-        "maxResults": 1,
-        "key": api_key,
-    }
-    r = requests.get(url, params=params, timeout=15)
-    r.raise_for_status()
-    items = r.json().get("items", [])
-    if items:
-        return items[0]["snippet"]["channelId"]
     return None
 
 
-def is_short(video_id: str, api_key: str) -> bool:
-    """A video is a Short if its duration is ≤ 60 seconds."""
-    url = "https://www.googleapis.com/youtube/v3/videos"
-    params = {"part": "contentDetails", "id": video_id, "key": api_key}
-    r = requests.get(url, params=params, timeout=15)
-    r.raise_for_status()
-    items = r.json().get("items", [])
-    if not items:
-        return False
-    duration = items[0]["contentDetails"]["duration"]  # ISO 8601
-    return parse_iso8601_duration(duration) <= 60
+# ── Number parsing ────────────────────────────────────────────────────────────
+
+def to_int(val) -> int:
+    try:
+        return int(str(val).replace(",", "").strip())
+    except (ValueError, AttributeError, TypeError):
+        return 0
 
 
-def parse_iso8601_duration(d: str) -> int:
-    """Return duration in seconds from ISO 8601 duration string."""
-    import re
-    m = re.fullmatch(
-        r"PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?", d
+# ── Google Sheets API ─────────────────────────────────────────────────────────
+
+def sheets_get(path: str, api_key: str, **params) -> dict:
+    url = f"{SHEETS_BASE}/{path}"
+    resp = requests.get(url, params={"key": api_key, **params}, timeout=20)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def get_sheet_tabs(sheet_id: str, api_key: str) -> list:
+    data = sheets_get(sheet_id, api_key, fields="sheets.properties.title")
+    return [s["properties"]["title"] for s in data.get("sheets", [])]
+
+
+def get_tab_values(sheet_id: str, tab_title: str, api_key: str) -> list:
+    safe = tab_title.replace("'", "\\'")
+    data = sheets_get(
+        f"{sheet_id}/values/'{safe}'",
+        api_key,
+        valueRenderOption="UNFORMATTED_VALUE",
     )
-    if not m:
-        return 9999
-    h, mi, s = (int(x or 0) for x in m.groups())
-    return h * 3600 + mi * 60 + s
+    return data.get("values", [])
 
 
-def fetch_youtube_shorts(months: list[str], data: dict):
-    if not YOUTUBE_API_KEY:
-        print("[YouTube] YOUTUBE_API_KEY not set — skipping.")
-        return
+# ── Row parsing ───────────────────────────────────────────────────────────────
 
-    channel_id = YOUTUBE_CHANNEL_ID
-    if not channel_id:
-        print("[YouTube] Resolving channel ID from handle @when-shift-happens …")
-        channel_id = resolve_channel_id(YOUTUBE_API_KEY, "when-shift-happens")
-        if not channel_id:
-            print("[YouTube] Could not resolve channel ID. Set YOUTUBE_CHANNEL_ID in .env")
-            return
-        print(f"[YouTube] Channel ID: {channel_id}")
-
-    yt_data = data["platforms"].setdefault("youtube_shorts", {})
-
-    for m in months:
-        year, month = int(m[:4]), int(m[5:])
-        published_after  = datetime(year, month, 1, tzinfo=timezone.utc).isoformat()
-        # last day of month
-        if month == 12:
-            published_before = datetime(year + 1, 1, 1, tzinfo=timezone.utc).isoformat()
-        else:
-            published_before = datetime(year, month + 1, 1, tzinfo=timezone.utc).isoformat()
-
-        print(f"[YouTube] Fetching Shorts for {m} …")
-
-        month_entry = yt_data.get(m, empty_month())
-        existing_ids = {p["id"] for p in month_entry.get("posts", [])}
-        new_posts = []
-
-        page_token = None
-        while True:
-            params = {
-                "part": "snippet",
-                "channelId": channel_id,
-                "type": "video",
-                "maxResults": 50,
-                "order": "date",
-                "publishedAfter": published_after,
-                "publishedBefore": published_before,
-                "key": YOUTUBE_API_KEY,
-            }
-            if page_token:
-                params["pageToken"] = page_token
-
-            r = requests.get(
-                "https://www.googleapis.com/youtube/v3/search",
-                params=params, timeout=20
-            )
-            if r.status_code != 200:
-                print(f"[YouTube] API error {r.status_code}: {r.text[:200]}")
-                break
-
-            result = r.json()
-            video_ids = [i["id"]["videoId"] for i in result.get("items", []) if "videoId" in i.get("id", {})]
-
-            if video_ids:
-                # Fetch stats + content details in bulk
-                stats_r = requests.get(
-                    "https://www.googleapis.com/youtube/v3/videos",
-                    params={
-                        "part": "statistics,contentDetails,snippet",
-                        "id": ",".join(video_ids),
-                        "key": YOUTUBE_API_KEY,
-                    },
-                    timeout=20,
-                )
-                stats_r.raise_for_status()
-
-                for vid in stats_r.json().get("items", []):
-                    vid_id = vid["id"]
-                    duration = vid["contentDetails"]["duration"]
-                    if parse_iso8601_duration(duration) > 60:
-                        continue  # Not a Short
-
-                    stats = vid.get("statistics", {})
-                    snippet = vid.get("snippet", {})
-                    post = {
-                        "id":          vid_id,
-                        "title":       snippet.get("title", ""),
-                        "url":         f"https://www.youtube.com/shorts/{vid_id}",
-                        "publishedAt": snippet.get("publishedAt", ""),
-                        "thumbnail":   snippet.get("thumbnails", {}).get("medium", {}).get("url", ""),
-                        "views":       int(stats.get("viewCount", 0)),
-                        "likes":       int(stats.get("likeCount", 0)),
-                        "comments":    int(stats.get("commentCount", 0)),
-                    }
-
-                    if vid_id in existing_ids:
-                        # Update existing entry
-                        for i, p in enumerate(month_entry["posts"]):
-                            if p["id"] == vid_id:
-                                month_entry["posts"][i] = post
-                                break
-                    else:
-                        new_posts.append(post)
-
-            page_token = result.get("nextPageToken")
-            if not page_token:
-                break
-
-        month_entry["posts"].extend(new_posts)
-        recalc_totals(month_entry)
-        yt_data[m] = month_entry
-        print(f"[YouTube] {m}: {len(month_entry['posts'])} Shorts, {month_entry['totals']['views']:,} total views")
-
-
-# ── Instagram ────────────────────────────────────────────────────────────────
-
-def fetch_instagram(months: list[str], data: dict):
-    if not INSTAGRAM_ACCESS_TOKEN or not INSTAGRAM_USER_ID:
-        print("[Instagram] INSTAGRAM_ACCESS_TOKEN or INSTAGRAM_USER_ID not set — skipping.")
-        return
-
-    ig_data = data["platforms"].setdefault("instagram", {})
-
-    print("[Instagram] Fetching media …")
-
-    fields = "id,caption,media_type,timestamp,like_count,comments_count,play_count,permalink"
-    url = f"https://graph.instagram.com/v21.0/{INSTAGRAM_USER_ID}/media"
-    params = {
-        "fields": fields,
-        "access_token": INSTAGRAM_ACCESS_TOKEN,
-        "limit": 100,
-    }
-
-    all_media = []
-    while True:
-        r = requests.get(url, params=params, timeout=20)
-        if r.status_code != 200:
-            print(f"[Instagram] API error {r.status_code}: {r.text[:300]}")
-            break
-        result = r.json()
-        all_media.extend(result.get("data", []))
-        next_url = result.get("paging", {}).get("next")
-        if not next_url:
-            break
-        url = next_url
-        params = {}
-
-    for m in months:
-        month_entry = ig_data.get(m, empty_month())
-        existing_ids = {p["id"] for p in month_entry.get("posts", [])}
-        new_posts = []
-
-        for item in all_media:
-            ts = item.get("timestamp", "")
-            item_month = ts[:7]  # "2026-01"
-            if item_month != m:
-                continue
-
-            vid = item.get("id")
-            views = item.get("play_count") or item.get("video_views") or 0
-            post = {
-                "id":          vid,
-                "title":       (item.get("caption") or "")[:120],
-                "url":         item.get("permalink", ""),
-                "publishedAt": ts,
-                "views":       int(views),
-                "likes":       int(item.get("like_count", 0)),
-                "comments":    int(item.get("comments_count", 0)),
-            }
-
-            if vid in existing_ids:
-                for i, p in enumerate(month_entry["posts"]):
-                    if p["id"] == vid:
-                        month_entry["posts"][i] = post
-                        break
-            else:
-                new_posts.append(post)
-
-        month_entry["posts"].extend(new_posts)
-        recalc_totals(month_entry)
-        ig_data[m] = month_entry
-        print(f"[Instagram] {m}: {len(month_entry['posts'])} posts, {month_entry['totals']['views']:,} total plays")
-
-
-# ── TikTok ───────────────────────────────────────────────────────────────────
-
-def fetch_tiktok(months: list[str], data: dict):
+def find_header_row(rows: list) -> tuple:
     """
-    TikTok Research API — requires an approved developer application.
-    https://developers.tiktok.com/products/research-api/
-
-    If you don't have API access, set TikTok data manually in data/stats.json.
+    Find the row that contains 'date' and 'views' headers.
+    Returns (row_index, {lowercase_header: col_index}).
     """
-    if not TIKTOK_ACCESS_TOKEN:
-        print("[TikTok]  TIKTOK_ACCESS_TOKEN not set — skipping.")
-        print("[TikTok]  Add TikTok posts manually to data/stats.json.")
-        return
+    for i, row in enumerate(rows):
+        lower = [str(c).strip().lower() for c in row]
+        if "date" in lower and "views" in lower:
+            return i, {h: idx for idx, h in enumerate(lower)}
+    return -1, {}
 
-    tt_data = data["platforms"].setdefault("tiktok", {})
 
-    for m in months:
-        year, month = int(m[:4]), int(m[5:])
-        # TikTok Research API date format: YYYYMMDD
-        start = f"{year}{month:02d}01"
-        if month == 12:
-            end = f"{year+1}0101"
-        else:
-            end = f"{year}{month+1:02d}01"
+def parse_tab_rows(rows: list, year: int) -> list:
+    header_idx, col_map = find_header_row(rows)
+    if header_idx < 0:
+        log.warning("    No header row with 'Date' + 'Views' found — skipping tab")
+        return []
 
-        print(f"[TikTok]  Fetching videos for {m} …")
+    c_date     = col_map.get("date")
+    c_views    = col_map.get("views")
+    c_likes    = col_map.get("likes")
+    c_comments = col_map.get("comments")
+    c_link     = col_map.get("links") or col_map.get("link") or col_map.get("url")
 
-        headers = {
-            "Authorization": f"Bearer {TIKTOK_ACCESS_TOKEN}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "query": {
-                "and": [
-                    {"field_name": "username", "operation": "EQ", "field_values": ["kevinfollonier_"]},
-                ],
-            },
-            "start_date": start,
-            "end_date": end,
-            "max_count": 100,
-            "fields": ["id", "create_time", "desc", "video_description",
-                       "view_count", "like_count", "comment_count", "share_count",
-                       "video_duration", "embed_link"],
-        }
+    if c_date is None or c_views is None:
+        log.warning("    Missing required columns — skipping tab")
+        return []
 
-        r = requests.post(
-            "https://open.tiktokapis.com/v2/research/video/query/",
-            json=payload, headers=headers, timeout=20
-        )
+    def cell(row, idx):
+        if idx is None or idx >= len(row):
+            return ""
+        return str(row[idx]).strip()
 
-        if r.status_code != 200:
-            print(f"[TikTok]  API error {r.status_code}: {r.text[:300]}")
+    posts = []
+    for row in rows[header_idx + 1:]:
+        if not row or all(str(c).strip() in ("", "0") for c in row):
             continue
 
-        videos = r.json().get("data", {}).get("videos", [])
-        month_entry = tt_data.get(m, empty_month())
-        existing_ids = {p["id"] for p in month_entry.get("posts", [])}
-        new_posts = []
+        raw_date = cell(row, c_date)
+        views    = to_int(cell(row, c_views))
 
-        for v in videos:
-            vid_id = str(v.get("id", ""))
-            post = {
-                "id":          vid_id,
-                "title":       v.get("desc") or v.get("video_description") or "",
-                "url":         v.get("embed_link") or f"https://www.tiktok.com/@kevinfollonier_/video/{vid_id}",
-                "publishedAt": datetime.fromtimestamp(v["create_time"], tz=timezone.utc).isoformat() if v.get("create_time") else "",
-                "views":       int(v.get("view_count", 0)),
-                "likes":       int(v.get("like_count", 0)),
-                "comments":    int(v.get("comment_count", 0)),
-            }
-            if vid_id in existing_ids:
-                for i, p in enumerate(month_entry["posts"]):
-                    if p["id"] == vid_id:
-                        month_entry["posts"][i] = post
-                        break
-            else:
-                new_posts.append(post)
+        if not raw_date:
+            continue
+        # Skip totals / summary rows that have text in the date column
+        if any(kw in str(raw_date).lower() for kw in ("total", "average", "sum")):
+            continue
+        if views == 0:
+            continue
 
-        month_entry["posts"].extend(new_posts)
-        recalc_totals(month_entry)
-        tt_data[m] = month_entry
-        print(f"[TikTok]  {m}: {len(month_entry['posts'])} videos, {month_entry['totals']['views']:,} total views")
+        published = parse_date(raw_date, year)
+        if not published:
+            log.debug("    Could not parse date: %r", raw_date)
+            continue
+
+        url = cell(row, c_link) if c_link is not None else ""
+        title = _title_from_url(url) or published
+
+        posts.append({
+            "title":       title,
+            "publishedAt": published,
+            "views":       views,
+            "likes":       to_int(cell(row, c_likes))    if c_likes    is not None else 0,
+            "comments":    to_int(cell(row, c_comments)) if c_comments is not None else 0,
+            "url":         url or None,
+        })
+
+    return posts
 
 
-# ── Entry point ──────────────────────────────────────────────────────────────
+def _title_from_url(url: str) -> str | None:
+    if not url:
+        return None
+    m = re.search(r"/reel/([A-Za-z0-9_-]+)", url)
+    if m:
+        return f"Reel {m.group(1)[:8]}"
+    m = re.search(r"/video/(\d+)", url)
+    if m:
+        return f"Video …{m.group(1)[-6:]}"
+    m = re.search(r"/status/(\d+)", url)
+    if m:
+        return f"Post …{m.group(1)[-6:]}"
+    m = re.search(r"/shorts/([A-Za-z0-9_-]+)", url)
+    if m:
+        return f"Short {m.group(1)[:8]}"
+    return None
+
+
+# ── Main ───────────────────────────────────────────────────────────────────────
+
+def fetch_all() -> dict:
+    api_key  = os.getenv("GOOGLE_API_KEY") or os.getenv("YOUTUBE_API_KEY")
+    sheet_id = os.getenv("GOOGLE_SHEET_ID")
+
+    if not api_key:
+        log.error("Set GOOGLE_API_KEY (or YOUTUBE_API_KEY) environment variable.")
+        sys.exit(1)
+    if not sheet_id:
+        log.error("Set GOOGLE_SHEET_ID environment variable.")
+        sys.exit(1)
+
+    log.info("Fetching tab list from sheet %s …", sheet_id)
+    try:
+        tabs = get_sheet_tabs(sheet_id, api_key)
+    except requests.HTTPError as e:
+        status = e.response.status_code if e.response is not None else "?"
+        log.error("Google Sheets API returned HTTP %s", status)
+        if status == 403:
+            log.error(
+                "Fix: make sure the sheet is shared (Anyone with link → Viewer) "
+                "AND Google Sheets API is enabled in your Google Cloud project."
+            )
+        elif status == 400:
+            log.error("Fix: check that GOOGLE_SHEET_ID is correct.")
+        sys.exit(1)
+
+    log.info("Found %d tab(s): %s", len(tabs), tabs)
+
+    platforms: dict = {}
+
+    for tab in tabs:
+        platform, ym = parse_tab_name(tab)
+        if not platform or not ym:
+            log.info("  Skipping '%s' (no platform/month detected)", tab)
+            continue
+
+        year = int(ym.split("-")[0])
+        rows  = get_tab_values(sheet_id, tab, api_key)
+        posts = parse_tab_rows(rows, year)
+        log.info("    → %d posts", len(posts))
+
+        if not posts:
+            continue
+
+        totals = {
+            "views":    sum(p["views"]    for p in posts),
+            "likes":    sum(p["likes"]    for p in posts),
+            "comments": sum(p["comments"] for p in posts),
+        }
+
+        platforms.setdefault(platform, {})
+        if ym not in platforms[platform]:
+            platforms[platform][ym] = {"totals": totals, "posts": posts}
+        else:
+            # Merge (multiple tabs → same platform+month)
+            existing = platforms[platform][ym]
+            existing["posts"].extend(posts)
+            for k in totals:
+                existing["totals"][k] += totals[k]
+
+    return {
+        "lastUpdated": datetime.now().strftime("%b %d, %Y %H:%M UTC"),
+        "platforms": platforms,
+    }
+
 
 def main():
-    parser = argparse.ArgumentParser(description="Fetch WSH social media stats")
-    parser.add_argument("--months", nargs="+", metavar="YYYY-MM",
-                        help="Specific months to fetch (default: current + previous)")
-    parser.add_argument("--platform", choices=["youtube", "instagram", "tiktok"],
-                        action="append", dest="platforms",
-                        help="Limit to specific platform(s) (can repeat)")
-    parser.add_argument("--dry-run", action="store_true",
-                        help="Print output without writing to disk")
-    args = parser.parse_args()
-
-    months = months_to_fetch(args.months or [])
-    platforms = set(args.platforms or ["youtube", "instagram", "tiktok"])
-
-    print(f"Fetching stats for months: {', '.join(months)}")
-    print(f"Platforms: {', '.join(sorted(platforms))}")
-    print()
-
-    data = load_existing()
-
-    if "youtube" in platforms:
-        fetch_youtube_shorts(months, data)
-    if "instagram" in platforms:
-        fetch_instagram(months, data)
-    if "tiktok" in platforms:
-        fetch_tiktok(months, data)
-
-    save(data, dry_run=args.dry_run)
-    print("\nDone.")
+    data = fetch_all()
+    out_dir = Path(__file__).parent / "data"
+    out_dir.mkdir(exist_ok=True)
+    out_path = out_dir / "stats.json"
+    out_path.write_text(json.dumps(data, indent=2))
+    total_posts = sum(
+        len(month["posts"])
+        for plat in data["platforms"].values()
+        for month in plat.values()
+    )
+    log.info(
+        "Wrote %s  (%d platform(s), %d total posts)",
+        out_path, len(data["platforms"]), total_posts,
+    )
 
 
 if __name__ == "__main__":

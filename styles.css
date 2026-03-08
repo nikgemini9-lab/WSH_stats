@@ -14,6 +14,7 @@
   --yt:   #ff4444;
   --ig:   #e1306c;
   --tt:   #69c9d0;
+  --tw:   #1da1f2;
 
   --card-r: 14px;
   --shadow: 0 2px 16px rgba(0,0,0,.35);
@@ -154,9 +155,11 @@ main {
 .yt-icon  { color: var(--yt); }
 .ig-icon  { color: var(--ig); }
 .tt-icon  { color: var(--tt); }
+.tw-icon  { color: var(--tw); }
 .btn.active .yt-icon,
 .btn.active .ig-icon,
-.btn.active .tt-icon { color: inherit; }
+.btn.active .tt-icon,
+.btn.active .tw-icon { color: inherit; }
 
 /* ── Summary cards ────────────────────────────────────────────── */
 .summary-cards {
@@ -326,9 +329,10 @@ tbody td.num { text-align: right; font-variant-numeric: tabular-nums; }
   border-radius: 20px;
   white-space: nowrap;
 }
-.platform-badge.yt { background: rgba(255,68,68,.15); color: var(--yt); }
-.platform-badge.ig { background: rgba(225,48,108,.15); color: var(--ig); }
+.platform-badge.yt { background: rgba(255,68,68,.15);   color: var(--yt); }
+.platform-badge.ig { background: rgba(225,48,108,.15);  color: var(--ig); }
 .platform-badge.tt { background: rgba(105,201,208,.15); color: var(--tt); }
+.platform-badge.tw { background: rgba(29,161,242,.15);  color: var(--tw); }
 
 .post-title { font-weight: 500; max-width: 320px; }
 .post-title a { color: var(--text); text-decoration: none; }

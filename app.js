@@ -4,12 +4,14 @@ const PLATFORM_META = {
   youtube_shorts: { label: 'YouTube Shorts', badge: 'yt', icon: '▶', emoji: '🎬' },
   instagram:      { label: 'Instagram',       badge: 'ig', icon: '◈', emoji: '📸' },
   tiktok:         { label: 'TikTok',          badge: 'tt', icon: '♪', emoji: '🎵' },
+  twitter:        { label: 'X / Twitter',     badge: 'tw', icon: '✕', emoji: '🐦' },
 };
 
 const CHART_COLORS = {
   youtube_shorts: 'rgba(255,68,68,1)',
   instagram:      'rgba(225,48,108,1)',
   tiktok:         'rgba(105,201,208,1)',
+  twitter:        'rgba(29,161,242,1)',
 };
 
 let statsData = null;
