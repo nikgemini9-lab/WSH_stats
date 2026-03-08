@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>When Shift Happens — Stats Dashboard</title>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-icon">📊</span>
+        <div>
+          <h1>When Shift Happens</h1>
+          <p class="subtitle">Social Media Stats Dashboard</p>
+        </div>
+      </div>
+      <div class="header-meta">
+        <span id="last-updated" class="last-updated">—</span>
+        <button class="theme-toggle" id="theme-toggle" title="Toggle theme">🌙</button>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Controls -->
+    <section class="controls">
+      <div class="period-selector">
+        <label>Month</label>
+        <div class="btn-group" id="month-btns"></div>
+      </div>
+      <div class="platform-selector">
+        <label>Platform</label>
+        <div class="btn-group" id="platform-btns">
+          <button class="btn active" data-platform="all">All</button>
+          <button class="btn" data-platform="youtube_shorts">
+            <span class="platform-icon yt-icon">▶</span> YouTube Shorts
+          </button>
+          <button class="btn" data-platform="instagram">
+            <span class="platform-icon ig-icon">◈</span> Instagram
+          </button>
+          <button class="btn" data-platform="tiktok">
+            <span class="platform-icon tt-icon">♪</span> TikTok
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Summary cards -->
+    <section class="summary-cards" id="summary-cards"></section>
+
+    <!-- Charts row -->
+    <section class="charts-row">
+      <div class="chart-card wide">
+        <h3>Views Over Time</h3>
+        <div class="chart-wrap">
+          <canvas id="views-chart"></canvas>
+        </div>
+      </div>
+      <div class="chart-card">
+        <h3>Engagement Breakdown</h3>
+        <div class="chart-wrap">
+          <canvas id="engagement-chart"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- Posts table -->
+    <section class="posts-section">
+      <div class="posts-header">
+        <h3>Posts — <span id="posts-period-label">—</span></h3>
+        <span class="post-count" id="post-count">0 posts</span>
+      </div>
+      <div class="table-wrap">
+        <table id="posts-table">
+          <thead>
+            <tr>
+              <th>Platform</th>
+              <th>Title / Caption</th>
+              <th>Published</th>
+              <th class="num">Views</th>
+              <th class="num">Likes</th>
+              <th class="num">Comments</th>
+              <th class="num">Eng. Rate</th>
+            </tr>
+          </thead>
+          <tbody id="posts-tbody"></tbody>
+        </table>
+        <div id="empty-state" class="empty-state hidden">
+          <p>No data yet for this selection.</p>
+          <p class="hint">Run <code>python fetch_stats.py</code> to pull the latest stats, or add data to <code>data/stats.json</code>.</p>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

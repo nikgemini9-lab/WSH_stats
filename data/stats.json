@@ -1,0 +1,101 @@
+{
+  "lastUpdated": "2026-03-08",
+  "channel": {
+    "name": "When Shift Happens",
+    "youtube_handle": "@when-shift-happens",
+    "instagram_handle": "kevinfollonier_",
+    "tiktok_handle": "kevinfollonier_"
+  },
+  "platforms": {
+    "youtube_shorts": {
+      "2026-01": {
+        "posts": [
+          {
+            "id": "REPLACE_WITH_REAL_ID",
+            "title": "[YouTube Short — Jan 1]",
+            "url": "",
+            "publishedAt": "2026-01-01T00:00:00Z",
+            "views": 0,
+            "likes": 0,
+            "comments": 0
+          }
+        ],
+        "totals": { "views": 0, "likes": 0, "comments": 0 }
+      },
+      "2026-02": {
+        "posts": [
+          {
+            "id": "REPLACE_WITH_REAL_ID",
+            "title": "[YouTube Short — Feb 1]",
+            "url": "",
+            "publishedAt": "2026-02-01T00:00:00Z",
+            "views": 0,
+            "likes": 0,
+            "comments": 0
+          }
+        ],
+        "totals": { "views": 0, "likes": 0, "comments": 0 }
+      }
+    },
+    "instagram": {
+      "2026-01": {
+        "posts": [
+          {
+            "id": "REPLACE_WITH_REAL_ID",
+            "title": "[Instagram post — Jan]",
+            "url": "",
+            "publishedAt": "2026-01-01T00:00:00Z",
+            "views": 0,
+            "likes": 0,
+            "comments": 0
+          }
+        ],
+        "totals": { "views": 0, "likes": 0, "comments": 0 }
+      },
+      "2026-02": {
+        "posts": [
+          {
+            "id": "REPLACE_WITH_REAL_ID",
+            "title": "[Instagram post — Feb]",
+            "url": "",
+            "publishedAt": "2026-02-01T00:00:00Z",
+            "views": 0,
+            "likes": 0,
+            "comments": 0
+          }
+        ],
+        "totals": { "views": 0, "likes": 0, "comments": 0 }
+      }
+    },
+    "tiktok": {
+      "2026-01": {
+        "posts": [
+          {
+            "id": "REPLACE_WITH_REAL_ID",
+            "title": "[TikTok — Jan]",
+            "url": "",
+            "publishedAt": "2026-01-01T00:00:00Z",
+            "views": 0,
+            "likes": 0,
+            "comments": 0
+          }
+        ],
+        "totals": { "views": 0, "likes": 0, "comments": 0 }
+      },
+      "2026-02": {
+        "posts": [
+          {
+            "id": "REPLACE_WITH_REAL_ID",
+            "title": "[TikTok — Feb]",
+            "url": "",
+            "publishedAt": "2026-02-01T00:00:00Z",
+            "views": 0,
+            "likes": 0,
+            "comments": 0
+          }
+        ],
+        "totals": { "views": 0, "likes": 0, "comments": 0 }
+      }
+    }
+  }
+}
