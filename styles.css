@@ -67,6 +67,26 @@ header {
 .header-meta { display: flex; align-items: center; gap: 12px; }
 .last-updated { font-size: .78rem; color: var(--text-muted); }
 
+.refresh-btn {
+  background: var(--bg3);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: .82rem;
+  font-family: var(--font);
+  color: var(--text);
+  padding: 6px 14px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  transition: background .2s, border-color .2s;
+}
+.refresh-btn:hover:not(:disabled) { background: var(--accent); border-color: var(--accent); color: #fff; }
+.refresh-btn:disabled { opacity: .5; cursor: not-allowed; }
+.refresh-btn.spinning #refresh-icon { display: inline-block; animation: spin .8s linear infinite; }
+
+@keyframes spin { to { transform: rotate(360deg); } }
+
 .theme-toggle {
   background: var(--bg3);
   border: 1px solid var(--border);

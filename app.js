@@ -21,6 +21,7 @@ let engChart = null;
 /* ── Bootstrap ─────────────────────────────────────────────────── */
 document.addEventListener('DOMContentLoaded', async () => {
   initTheme();
+  initRefreshButton();
   await loadData();
   initMonthButtons();
   initPlatformButtons();
@@ -95,6 +96,41 @@ function initPlatformButtons() {
       btn.classList.add('active');
       render();
     });
+  });
+}
+
+/* ── Refresh button ─────────────────────────────────────────────── */
+function initRefreshButton() {
+  const btn = document.getElementById('refresh-btn');
+  if (!btn) return;
+
+  // Hide refresh button when running as a local file (no server)
+  if (window.location.protocol === 'file:') {
+    btn.style.display = 'none';
+    return;
+  }
+
+  btn.addEventListener('click', async () => {
+    btn.disabled = true;
+    btn.classList.add('spinning');
+    document.getElementById('last-updated').textContent = 'Fetching…';
+
+    try {
+      const res = await fetch('/refresh', { method: 'POST' });
+      const data = await res.json();
+      if (data.status === 'ok' || data.status === 'skipped') {
+        await loadData();
+        initMonthButtons();
+        render();
+      } else {
+        document.getElementById('last-updated').textContent = 'Fetch failed — check server logs';
+      }
+    } catch (e) {
+      document.getElementById('last-updated').textContent = 'Could not reach server';
+    } finally {
+      btn.disabled = false;
+      btn.classList.remove('spinning');
+    }
   });
 }
 
